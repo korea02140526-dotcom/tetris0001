@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mobile Tetris Game</title>
+    
+    <style>
+        /* ---------------------------------------------------- */
+        /* CSS Styles */
+        /* ---------------------------------------------------- */
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #222;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: #eee;
+            /* 모바일에서 줌/스크롤 방지 및 터치 동작 최적화 */
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        #game-container {
+            text-align: center;
+            padding: 20px;
+            background-color: #1a1a1a;
+            border-radius: 15px;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.7);
+            width: 95%; 
+            max-width: 450px;
+        }
+
+        h1 {
+            color: #f7d04e;
+        }
+
+        #score-board {
+            font-size: 1.5em;
+            margin-bottom: 10px;
+            font-weight: bold;
+            color: #f7d04e;
+        }
+
+        #tetris-canvas {
+            background-color: #000;
+            border: 6px solid #444;
+            border-radius: 5px;
+            display: block;
+            margin: 10px auto;
+        }
+
+        #message-area {
+            font-size: 1.1em;
+            color: #999;
+            margin-bottom: 15px;
+            min-height: 25px; 
+        }
+
+        /* --- 모바일 컨트롤 버튼 레이아웃 --- */
+        #controls {
+            display: grid;
+            grid-template-areas:
+                "rotate rotate rotate"
+                "left down right"
+                "start start start";
+            gap: 12px;
+            margin-top: 15px;
+        }
+
+        #rotate-btn { grid-area: rotate; }
+        #left-btn { grid-area: left; }
+        #right-btn { grid-area: right; }
+        #down-btn { grid-area: down; }
+        #start-btn { grid-area: start; }
+
+        #controls button {
+            padding: 15px 0;
+            font-size: 1.3em;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+            border-radius: 8px;
+            color: white;
+            transition: background-color 0.1s, transform 0.1s;
+            user-select: none; 
+            box-shadow: 0 4px rgba(0, 0, 0, 0.4);
+        }
+
+        /* 버튼별 스타일 */
+        #rotate-btn { background-color: #3b82f6; } /* Blue */
+        #left-btn, #right-btn { background-color: #10b981; } /* Emerald */
+        #down-btn { background-color: #f97316; } /* Orange */
+        #start-btn { background-color: #ef4444; } /* Red */
+        
+        /* 눌렸을 때 효과 */
+        #controls button:active {
+            box-shadow: none;
+            transform: translateY(4px);
+        }
+
+        @media (max-width: 400px) {
+            #controls button {
+                padding: 12px 0;
+                font-size: 1.1em;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <h1>Mobile Tetris</h1>
+        <div id="score-board">점수: <span id="score">0</span></div>
+        <canvas id="tetris-canvas" width="200" height="400"></canvas>
+        <div id="message-area">시작 버튼을 눌러 게임을 시작하세요!</div>
+
+        <div id="controls">
+            <button id="rotate-btn">🔄 회전</button>
+            <button id="left-btn">◀️ 왼쪽</button>
+            <button id="down-btn">⬇️ 아래</button>
+            <button id="right-btn">오른쪽 ▶️</button>
+            <button id="start-btn">🕹️ 시작 / 재시작</button>
+        </div>
+    </div>
+
+    <script>
+        /* ---------------------------------------------------- */
+        /* JavaScript Logic */
+        /* ---------------------------------------------------- */
+
+        // --- DOM 요소 및 환경 설정 ---
+        const canvas = document.getElementById('tetris-canvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score');
+        const messageArea = document.getElementById('message-area');
+
+        // 게임 변수
+        const COLS = 10;
+        const ROWS = 20;
+        const BLOCK_SIZE = canvas.width / COLS; // 200 / 10 = 20
+        let board = [];
+        let score = 0;
+        let gameLoopInterval;
+        let isRunning = false;
+
+        // 테트리스 블록 모양 (TETROMINOES) 정의
+        const TETROMINOES = [
+            { shape: [[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]], color: 'cyan' }, // I
+            { shape: [[1, 0, 0], [1, 1, 1], [0, 0, 0]], color: 'blue' },   // J
+            { shape: [[0, 0, 1], [1, 1, 1], [0, 0, 0]], color: 'orange' }, // L
+            { shape: [[1, 1], [1, 1]], color: 'yellow' },                 // O
+            { shape: [[0, 1, 1], [1, 1, 0], [0, 0, 0]], color: 'green' },  // S
+            { shape: [[0, 1, 0], [1, 1, 1], [0, 0, 0]], color: 'purple' }, // T
+            { shape: [[1, 1, 0], [0, 1, 1], [0, 0, 0]], color: 'red' }     // Z
+        ];
+
+        let currentPiece; // 현재 움직이는 블록 객체
+        let pieceX;      // 블록의 보드 X 좌표
+        let pieceY;      // 블록의 보드 Y 좌표
+
+        // --- 게임 초기화 및 시작 ---
+
+        function initBoard() {
+            // 20x10 크기의 빈 보드(0으로 채워진 배열) 생성
+            board = Array(ROWS).fill(0).map(() => Array(COLS).fill(0));
+            score = 0;
+            scoreDisplay.textContent = score;
+        }
+
+        function getRandomPiece() {
+            const randIndex = Math.floor(Math.random() * TETROMINOES.length);
+            const piece = TETROMINOES[randIndex];
+            return {
+                shape: piece.shape,
+                color: piece.color,
+                x: Math.floor((COLS - piece.shape[0].length) / 2),
+                y: 0
+            };
+        }
+
+        function spawnPiece() {
+            currentPiece = getRandomPiece();
+            pieceX = currentPiece.x;
+            pieceY = currentPiece.y;
+            // 게임 오버 체크: 새 블록이 생성되자마자 충돌하면 게임 오버
+            if (isCollision(pieceX, pieceY, currentPiece.shape)) {
+                gameOver();
+                return false;
+            }
+            return true;
+        }
+
+        function startGame() {
+            if (gameLoopInterval) {
+                clearInterval(gameLoopInterval);
+            }
+            initBoard();
+            if (spawnPiece()) {
+                isRunning = true;
+                messageArea.textContent = "게임 중...";
+                // 1초마다 블록을 아래로 이동
+                gameLoopInterval = setInterval(gameLoop, 1000); 
+            }
+            drawBoard();
+        }
+
+        function gameOver() {
+            isRunning = false;
+            clearInterval(gameLoopInterval);
+            messageArea.textContent = `게임 오버! 최종 점수: ${score}`;
+            drawBoard(); 
+        }
+
+        // --- 렌더링 및 드로잉 ---
+
+        // 단일 블록 그리기
+        function drawBlock(x, y, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x * BLOCK_SIZE, y * BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+            ctx.strokeStyle = '#000'; // 블록 경계선
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x * BLOCK_SIZE, y * BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+        }
+
+        function drawBoard() {
+            // 1. 캔버스 전체 초기화
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 2. 보드에 쌓인 블록 그리기
+            for (let y = 0; y < ROWS; y++) {
+                for (let x = 0; x < COLS; x++) {
+                    if (board[y][x]) {
+                        drawBlock(x, y, board[y][x]);
+                    }
+                }
+            }
+            // 3. 현재 움직이는 블록 그리기
+            if (isRunning && currentPiece) {
+                currentPiece.shape.forEach((row, y) => {
+                    row.forEach((value, x) => {
+                        if (value) {
+                            drawBlock(pieceX + x, pieceY + y, currentPiece.color);
+                        }
+                    });
+                });
+            }
+        }
+
+        // --- 게임 루프 및 조작 ---
+
+        function gameLoop() {
+            if (!isRunning) return;
+
+            if (movePiece(0, 1)) {
+                // 블록이 성공적으로 아래로 이동함
+            } else {
+                // 블록이 착지
+                lockPiece();
+                checkLines();
+                spawnPiece();
+            }
+            drawBoard();
+        }
+
+        function isCollision(newX, newY, shape) {
+            for (let y = 0; y < shape.length; y++) {
+                for (let x = 0; x < shape[y].length; x++) {
+                    if (shape[y][x]) {
+                        const boardX = newX + x;
+                        const boardY = newY + y;
+
+                        // 1. 보드 경계 체크 (좌우, 바닥)
+                        if (boardX < 0 || boardX >= COLS || boardY >= ROWS) {
+                            return true;
+                        }
+                        // 2. 다른 블록과 충돌 체크
+                        if (boardY >= 0 && board[boardY][boardX]) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        function movePiece(dx, dy) {
+            if (!isRunning) return false;
+            const newX = pieceX + dx;
+            const newY = pieceY + dy;
+
+            if (!isCollision(newX, newY, currentPiece.shape)) {
+                pieceX = newX;
+                pieceY = newY;
+                return true; 
+            }
+            return false; 
+        }
+
+        function rotate(shape) {
+            // 시계 방향 90도 회전
+            const N = shape.length;
+            const newShape = Array(N).fill(0).map(() => Array(N).fill(0));
+            for (let y = 0; y < N; y++) {
+                for (let x = 0; x < N; x++) {
+                    newShape[x][N - 1 - y] = shape[y][x];
+                }
+            }
+            return newShape;
+        }
+
+        function rotatePiece() {
+            if (!isRunning) return;
+            const newShape = rotate(currentPiece.shape);
+            if (!isCollision(pieceX, pieceY, newShape)) {
+                currentPiece.shape = newShape;
+                drawBoard();
+            }
+        }
+
+        function lockPiece() {
+            // 현재 블록을 보드에 고정
+            currentPiece.shape.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value) {
+                        if (pieceY + y >= 0) {
+                            board[pieceY + y][pieceX + x] = currentPiece.color;
+                        }
+                    }
+                });
+            });
+        }
+
+        function checkLines() {
+            let linesCleared = 0;
+
+            for (let y = ROWS - 1; y >= 0; y--) {
+                // 줄이 꽉 찼는지 확인
+                if (board[y].every(cell => cell !== 0)) {
+                    linesCleared++;
+                    // 꽉 찬 줄 삭제: 윗 줄들을 한 칸씩 내림
+                    for (let k = y; k > 0; k--) {
+                        board[k] = [...board[k - 1]]; 
+                    }
+                    board[0] = Array(COLS).fill(0); // 맨 윗줄은 빈 줄로 채움
+                    y++; // 줄이 내려왔으므로 현재 줄을 다시 검사해야 함
+                }
+            }
+
+            if (linesCleared > 0) {
+                // 점수 계산 (1: 100, 2: 300, 3: 500, 4: 800)
+                switch (linesCleared) {
+                    case 1: score += 100; break;
+                    case 2: score += 300; break;
+                    case 3: score += 500; break;
+                    case 4: score += 800; break;
+                }
+                scoreDisplay.textContent = score;
+            }
+        }
+
+
+        // --- 이벤트 핸들러 (모바일 컨트롤) ---
+
+        document.getElementById('start-btn').addEventListener('click', startGame);
+        document.getElementById('rotate-btn').addEventListener('click', rotatePiece);
+        
+        document.getElementById('left-btn').addEventListener('click', () => {
+            movePiece(-1, 0);
+            drawBoard();
+        });
+
+        document.getElementById('right-btn').addEventListener('click', () => {
+            movePiece(1, 0);
+            drawBoard();
+        });
+
+        document.getElementById('down-btn').addEventListener('click', () => {
+            // Soft Drop (한 칸 내리기)
+            if (movePiece(0, 1)) {
+                // 성공적으로 내렸을 때 점수 추가 (1점)
+                score += 1;
+                scoreDisplay.textContent = score;
+            }
+            drawBoard();
+        });
+
+        // 초기 화면 설정
+        initBoard();
+        drawBoard();
+
+    </script>
+</body>
+</html>
